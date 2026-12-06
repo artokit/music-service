@@ -1,0 +1,148 @@
+@startuml
+title 3. Скачивание трека на устройство
+autonumber
+
+actor       "Клиент (React Native)" as Client
+participant "sqlite (device)"        as SQLite
+participant "filesystem (iPhone)"    as FS
+participant "api"                    as API
+participant "postgres (api)"         as DB
+participant "file-service"           as Files
+participant "minio"                  as MinIO
+
+Client     ->  SQLite     : SELECT local_path\nFROM downloaded_tracks\nWHERE track_id = :id
+activate SQLite
+SQLite     --> Client     : row / null
+deactivate SQLite
+
+opt запись есть
+  Client     ->  FS         : check local file
+  activate FS
+  FS         --> Client     : exists / missing
+  deactivate FS
+end
+
+break запись есть и файл существует
+  Client     ->  Client     : трек уже скачан
+end
+
+opt запись есть, файла нет
+  Client     ->  SQLite     : DELETE stale row
+  activate SQLite
+  SQLite     --> Client     : ok
+  deactivate SQLite
+end
+
+Client     ->  API        : GET /api/music/{id}/download\n[JSON 3.1]
+activate API
+
+API        ->  DB         : SELECT id, title, artist, duration, file_id, created_at\nFROM tracks\nWHERE id = :id
+activate DB
+DB         --> API        : file_id / null
+deactivate DB
+
+break трек не найден
+  API        --> Client     : 404 Not Found\n[JSON 3.2]
+end
+
+API        ->  Files      : GET /file-service/file/{file_id}\n[JSON 3.3]
+activate Files
+Files      --> API        : 200 {id, name, extension, url} | 404\n[JSON 3.4]
+deactivate Files
+
+break файл не найден
+  API        --> Client     : 404 Not Found\n[JSON 3.5]
+end
+
+API        --> Client     : 200 {track, url}\n[JSON 3.6]
+
+Client     ->  MinIO      : GET url\n(audio file)
+activate MinIO
+MinIO      --> Client     : 200 (audio bytes)
+deactivate MinIO
+
+Client     ->  FS         : save file\nDocuments/music/{id}.mp3
+activate FS
+FS         --> Client     : 200 (saved)
+deactivate FS
+
+Client     ->  SQLite     : INSERT/REPLACE downloaded_tracks\n[JSON 3.7]
+activate SQLite
+SQLite     --> Client     : 201 (row)
+deactivate SQLite
+
+note right of Client
+  При ошибке скачивания частичный файл
+  удаляется, запись в SQLite не создаётся.
+  При ошибке INSERT — файл удаляется.
+end note
+
+deactivate API
+@enduml
+
+' JSON payloads for diagram 3
+
+@startjson
+title JSON 3.1 — GET /api/music/{id}/download (path)
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000"
+}
+@endjson
+
+@startjson
+title JSON 3.2 — 404 Not Found: track
+{
+  "error": "track not found"
+}
+@endjson
+
+@startjson
+title JSON 3.3 — GET /file-service/file/{file_id} (path)
+{
+  "file_id": "6f1c2b1e-9d3a-4b7e-8c1f-2a3b4c5d6e7f"
+}
+@endjson
+
+@startjson
+title JSON 3.4 — file-service: file response
+{
+  "id": "6f1c2b1e-9d3a-4b7e-8c1f-2a3b4c5d6e7f",
+  "name": "Марабу.mp3",
+  "extension": "mp3",
+  "url": "https://minio..../{bucket}/6f1c2b1e-9d3a-4b7e-8c1f-2a3b4c5d6e7f.mp3"
+}
+@endjson
+
+@startjson
+title JSON 3.5 — 404 Not Found: file
+{
+  "error": "file not found"
+}
+@endjson
+
+@startjson
+title JSON 3.6 — track + audio URL response
+{
+  "track": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "title": "Марабу",
+    "artist": "Иван Золо",
+    "duration": 180,
+    "created_at": "2026-12-06T20:00:00Z"
+  },
+  "url": "https://minio..../{bucket}/6f1c2b1e-9d3a-4b7e-8c1f-2a3b4c5d6e7f.mp3"
+}
+@endjson
+
+@startjson
+title JSON 3.7 — SQLite downloaded_tracks row
+{
+  "track_id": "550e8400-e29b-41d4-a716-446655440000",
+  "title": "Марабу",
+  "artist": "Иван Золо",
+  "duration": 180,
+  "local_path": "Documents/music/550e8400-e29b-41d4-a716-446655440000.mp3",
+  "file_size": 2826910,
+  "downloaded_at": "2026-12-06T20:00:00Z"
+}
+@endjson

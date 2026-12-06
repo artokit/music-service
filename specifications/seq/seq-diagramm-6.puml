@@ -1,0 +1,252 @@
+@startuml
+title 6. Предварительное прослушивание трека из ВК
+autonumber
+
+actor       "Клиент"       as Client
+participant "api"          as API
+participant "vk-provider"  as VKProvider
+participant "vk"           as VK
+participant "file-service" as Files
+participant "minio"        as MinIO
+participant "postgres (file-service)" as DB
+
+Client     ->  API        : POST /api/tracks/{track_id}/preview?access_key=...\n[JSON 6.1]
+activate API
+API        ->  VKProvider : POST /tracks/{track_id}/preview?access_key=...\n[JSON 6.2]
+activate VKProvider
+
+note over VKProvider
+  access_key передаёт клиент — он получил
+  его из результатов поиска.
+  access_token есть только у vk-provider,
+  он берёт его из своего кэша.
+  Клиент и API его не видят.
+end note
+
+break идентификатор невалиден
+  VKProvider --> API        : 400 Bad Request\n[JSON 6.3]
+  API        --> Client     : 400 Bad Request\n[JSON 6.3]
+  note right of VKProvider
+    Нет track_id или access_key.
+    Запрос завершается.
+  end note
+end
+
+opt access_token отсутствует или истёк
+  VKProvider ->  VK         : POST login.vk.ru/?act=web_token\n[JSON 6.4]\nCookie: remixsid, p
+  activate VK
+  VK         --> VKProvider : 200 (ok)\n[JSON 6.5]
+  note right of VKProvider
+    access_token и expires
+    кладутся в кэш.
+  end note
+  deactivate VK
+end
+
+VKProvider ->  VK         : POST web.api.vk.ru/method/audio.getById\n?v=5.291&client_id=6287487&vk_platform=web2\n[JSON 6.6]
+activate VK
+VK         --> VKProvider : 200 (audio)\n[JSON 6.7]
+deactivate VK
+
+break трек не найден
+  VKProvider --> API        : 404 Not Found\n[JSON 6.8]
+  API        --> Client     : 404 Not Found\n[JSON 6.8]
+  note right of VKProvider
+    VK вернул пустой список audios.
+  end note
+end
+
+break VK отдал ошибку
+  VKProvider --> API        : 400 Bad Request\n[JSON 6.9]
+  API        --> Client     : 400 Bad Request\n[JSON 6.9]
+  note right of VKProvider
+    Ошибка VK API.
+  end note
+end
+
+VKProvider ->  VK         : GET source_url
+activate VK
+VK         --> VKProvider : 200 (audio bytes)
+deactivate VK
+
+VKProvider ->  Files      : POST /file-service/file\nmultipart: file\n[JSON 6.10]
+activate Files
+Files      ->  MinIO      : PUT object {file_id}.{ext}
+activate MinIO
+MinIO      --> Files      : 200 (stored)
+deactivate MinIO
+
+Files      ->  DB         : INSERT files (id, name, extension)\n[JSON 6.11]
+activate DB
+DB         --> Files      : 200 (saved)
+deactivate DB
+
+Files      --> VKProvider : 200 {id, name, extension, url}\n[JSON 6.12]
+deactivate Files
+
+note over Files, DB
+  file-service хранит id, name и extension
+  в своей БД. Запись в tracks не создаётся.
+end note
+
+VKProvider --> API        : 200 {track, file}\n[JSON 6.13]
+API        --> Client     : 200 {track, url}\n[JSON 6.14]
+
+Client     ->  MinIO      : GET url\n(audio stream)
+activate MinIO
+MinIO      --> Client     : 200 (audio)
+deactivate MinIO
+
+deactivate VKProvider
+deactivate API
+@enduml
+
+' JSON payloads for diagram 6
+
+@startjson
+title JSON 6.1 — POST /api/tracks/{track_id}/preview (client → api)
+{
+  "track_id": "-2000000001_123456",
+  "access_key": "...."
+}
+@endjson
+
+@startjson
+title JSON 6.2 — POST /tracks/{track_id}/preview (api → vk-provider)
+{
+  "track_id": "-2000000001_123456",
+  "access_key": "...."
+}
+@endjson
+
+@startjson
+title JSON 6.3 — 400 Bad Request
+{
+  "error": "track_id and access_key are required"
+}
+@endjson
+
+@startjson
+title JSON 6.4 — POST login.vk.ru/?act=web_token (form-urlencoded)
+{
+  "version": "1",
+  "app_id": "6287487"
+}
+@endjson
+
+@startjson
+title JSON 6.5 — web_token: success
+{
+  "type": "okay",
+  "data": {
+    "access_token": "vk1.a....",
+    "expires": 1765000000
+  }
+}
+@endjson
+
+@startjson
+title JSON 6.6 — POST audio.getById (form-urlencoded)
+{
+  "audios": "-2000000001_123456",
+  "access_key": "....",
+  "access_token": "vk1.a...."
+}
+@endjson
+
+@startjson
+title JSON 6.7 — audio.getById: success
+{
+  "response": [
+    {
+      "id": 123456,
+      "owner_id": -2000000001,
+      "artist": "Иван Золо",
+      "title": "Марабу",
+      "duration": 180,
+      "access_key": "....",
+      "url": "https://cs....vkuseraudio.ru/....mp3?siren=1",
+      "track_code": "...."
+    }
+  ]
+}
+@endjson
+
+@startjson
+title JSON 6.8 — 404 Not Found
+{
+  "error": "track not found"
+}
+@endjson
+
+@startjson
+title JSON 6.9 — 400 Bad Request: VK error
+{
+  "error": "VK API error"
+}
+@endjson
+
+@startjson
+title JSON 6.10 — POST /file-service/file (multipart)
+{
+  "file": "<audio bytes>",
+  "filename": "-2000000001_123456.mp3",
+  "content_type": "audio/mpeg"
+}
+@endjson
+
+@startjson
+title JSON 6.11 — file-service: files row
+{
+  "id": "6f1c2b1e-9d3a-4b7e-8c1f-2a3b4c5d6e7f",
+  "name": "-2000000001_123456.mp3",
+  "extension": "mp3"
+}
+@endjson
+
+@startjson
+title JSON 6.12 — file-service: upload response
+{
+  "id": "6f1c2b1e-9d3a-4b7e-8c1f-2a3b4c5d6e7f",
+  "name": "-2000000001_123456.mp3",
+  "extension": "mp3",
+  "url": "https://minio..../{bucket}/6f1c2b1e-9d3a-4b7e-8c1f-2a3b4c5d6e7f.mp3"
+}
+@endjson
+
+@startjson
+title JSON 6.13 — preview response: vk-provider → api
+{
+  "track": {
+    "track_id": "-2000000001_123456",
+    "id": 123456,
+    "owner_id": -2000000001,
+    "access_key": "....",
+    "artist": "Иван Золо",
+    "title": "Марабу",
+    "duration": 180
+  },
+  "file": {
+    "id": "6f1c2b1e-9d3a-4b7e-8c1f-2a3b4c5d6e7f",
+    "name": "-2000000001_123456.mp3",
+    "extension": "mp3",
+    "url": "https://minio..../{bucket}/6f1c2b1e-9d3a-4b7e-8c1f-2a3b4c5d6e7f.mp3"
+  }
+}
+@endjson
+
+@startjson
+title JSON 6.14 — preview response: api → client
+{
+  "track": {
+    "track_id": "-2000000001_123456",
+    "id": 123456,
+    "owner_id": -2000000001,
+    "access_key": "....",
+    "artist": "Иван Золо",
+    "title": "Марабу",
+    "duration": 180
+  },
+  "url": "https://minio..../{bucket}/6f1c2b1e-9d3a-4b7e-8c1f-2a3b4c5d6e7f.mp3"
+}
+@endjson

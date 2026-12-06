@@ -1,0 +1,137 @@
+@startuml
+title 4. Получение списка треков из ВК по поисковому запросу
+autonumber
+
+actor       "Клиент"      as Client
+participant "api"         as API
+participant "vk-provider" as VKProvider
+participant "vk"          as VK
+
+Client     ->  API        : GET /api/tracks?query=...\n[JSON 4.1]
+activate API
+API        ->  VKProvider : GET /tracks?query=...\n[JSON 4.1]
+activate VKProvider
+
+break query пустой или невалидный
+  VKProvider --> API        : 400 Bad Request\n[JSON 4.2]
+  API        --> Client     : 400 Bad Request\n[JSON 4.2]
+  note right of VKProvider
+    Пустая строка, одни пробелы
+    или отсутствует поле query.
+    В VK запрос не уходит.
+  end note
+end
+
+opt access_token отсутствует или истёк
+  VKProvider ->  VK         : POST login.vk.ru/?act=web_token\n[JSON 4.3]\nCookie: remixsid, p
+  activate VK
+  VK         --> VKProvider : 200 (ok)\n[JSON 4.4]
+  note right of VKProvider
+    access_token и expires
+    кладутся в кэш.
+  end note
+  deactivate VK
+end
+
+VKProvider ->  VK         : POST web.api.vk.ru/method/catalog.getAudioSearch\n?v=5.291&client_id=6287487&vk_platform=web2\n[JSON 4.5]
+activate VK
+VK         --> VKProvider : 200 json response audios | 400-599 error \n[JSON 4.7]
+deactivate VK
+
+break VK отдал ошибку
+  VKProvider --> API        : 400 Bad Request\n[JSON 4.6]
+  API        --> Client     : 400 Bad Request\n[JSON 4.6]
+end
+
+VKProvider --> API        : 200 (tracks)\n[JSON 4.8]
+deactivate VKProvider
+API        --> Client     : 200 (tracks)\n[JSON 4.8]
+deactivate API
+@enduml
+
+' JSON payloads for diagram 4
+
+@startjson
+title JSON 4.1 — GET /api/tracks?query=... (query)
+{
+  "query": "Иван золо"
+}
+@endjson
+
+@startjson
+title JSON 4.2 — 400 Bad Request
+{
+  "error": "query is required"
+}
+@endjson
+
+@startjson
+title JSON 4.3 — POST login.vk.ru/?act=web_token (form-urlencoded)
+{
+  "version": "1",
+  "app_id": "6287487"
+}
+@endjson
+
+@startjson
+title JSON 4.4 — web_token: success
+{
+  "type": "okay",
+  "data": {
+    "access_token": "vk1.a....",
+    "expires": 1765000000
+  }
+}
+@endjson
+
+@startjson
+title JSON 4.5 — POST catalog.getAudioSearch (form-urlencoded)
+{
+  "query": "Иван золо",
+  "access_token": "vk1.a...."
+}
+@endjson
+
+@startjson
+title JSON 4.6 — 400 Bad Request
+{
+  "error": "VK API error"
+}
+@endjson
+
+@startjson
+title JSON 4.7 — catalog.getAudioSearch: success
+{
+  "response": {
+    "audios": [
+      {
+        "id": 123456,
+        "owner_id": -2000000001,
+        "artist": "Иван Золо",
+        "title": "Марабу",
+        "duration": 180,
+        "access_key": "....",
+        "url": "https://cs....vkuseraudio.ru/....mp3?siren=1",
+        "track_code": "...."
+      }
+    ]
+  }
+}
+@endjson
+
+@startjson
+title JSON 4.8 — tracks response
+{
+  "tracks": [
+    {
+      "track_id": "-2000000001_123456",
+      "id": 123456,
+      "owner_id": -2000000001,
+      "access_key": "....",
+      "artist": "Иван Золо",
+      "title": "Марабу",
+      "duration": 180
+    }
+  ]
+}
+@endjson

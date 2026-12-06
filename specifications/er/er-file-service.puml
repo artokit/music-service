@@ -1,0 +1,14 @@
+@startuml
+title PostgreSQL — file-service
+
+hide circle
+skinparam linetype ortho
+
+entity "files (file-service)" as files {
+  * id : UUID <<PK>>
+  --
+  * name : VARCHAR(255)
+  extension : VARCHAR(32)
+}
+
+@enduml

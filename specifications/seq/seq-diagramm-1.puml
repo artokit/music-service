@@ -1,0 +1,106 @@
+@startuml
+title 1. Получение списка треков
+autonumber
+
+actor       "Клиент (React Native)" as Client
+participant "api"                    as API
+participant "postgres"               as DB
+participant "sqlite (device)"        as SQLite
+
+Client     ->  API        : GET /api/music?page=1&limit=20\n[JSON 1.1]
+activate API
+
+alt пагинация невалидна
+  API        --> Client     : 400 Bad Request\n[JSON 1.2]
+  note right of API
+    page < 1 или limit вне 1..100.
+    Запрос в БД не уходит.
+  end note
+end
+  API        ->  DB         : SELECT id, title, artist, duration, created_at\nFROM tracks\nORDER BY created_at DESC\nLIMIT :limit OFFSET :offset
+  activate DB
+  DB         --> API        : rows + total
+  deactivate DB
+
+  note right of DB
+    tracks: треки, добавленные из ВК.
+    Файлы уже лежат в MinIO.
+  end note
+
+  note right of API
+    Пустой список возвращается как 200
+    с items: [].
+  end note
+
+  API        --> Client     : 200 {items, page, limit, total, has_more}\n[JSON 1.3]
+
+  Client     ->  SQLite     : SELECT track_id\nFROM downloaded_tracks\nWHERE track_id IN (:ids)
+  activate SQLite
+  SQLite     --> Client     : downloaded track_ids
+  deactivate SQLite
+
+  Client     ->  Client     : is_downloaded = track_id IN downloaded_ids\nrender list\n[JSON 1.4]
+  note right of Client
+    SQLite на устройстве, поэтому
+    bool вычисляет клиент, не API.
+  end note
+
+
+deactivate API
+@enduml
+
+' JSON payloads for diagram 1
+
+@startjson
+title JSON 1.1 — GET /api/music (query)
+{
+  "page": 1,
+  "limit": 20
+}
+@endjson
+
+@startjson
+title JSON 1.2 — 400 Bad Request
+{
+  "error": "page must be >= 1, limit must be between 1 and 100"
+}
+@endjson
+
+@startjson
+title JSON 1.3 — api: tracks page
+{
+  "items": [
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "title": "Марабу",
+      "artist": "Иван Золо",
+      "duration": 180,
+      "created_at": "2026-12-06T20:00:00Z"
+    }
+  ],
+  "page": 1,
+  "limit": 20,
+  "total": 42,
+  "has_more": true
+}
+@endjson
+
+@startjson
+title JSON 1.4 — client view: tracks page with is_downloaded
+{
+  "items": [
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "title": "Марабу",
+      "artist": "Иван Золо",
+      "duration": 180,
+      "created_at": "2026-12-06T20:00:00Z",
+      "is_downloaded": true
+    }
+  ],
+  "page": 1,
+  "limit": 20,
+  "total": 42,
+  "has_more": true
+}
+@endjson

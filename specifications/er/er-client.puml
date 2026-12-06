@@ -1,0 +1,24 @@
+@startuml
+title SQLite — client
+
+hide circle
+skinparam linetype ortho
+
+entity "downloaded_tracks" as downloaded_tracks {
+  * track_id : TEXT <<PK>>
+  --
+  * title : TEXT
+  * artist : TEXT
+  * duration : INTEGER
+  * local_path : TEXT
+  * file_size : INTEGER
+  * downloaded_at : TEXT
+}
+
+note right of downloaded_tracks
+  track_id — UUID трека на сервере
+  local_path — Documents/music/{track_id}.mp3
+  UNIQUE (local_path)
+  INDEX (downloaded_at DESC)
+end note
+@enduml

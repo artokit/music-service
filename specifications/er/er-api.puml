@@ -1,0 +1,21 @@
+@startuml
+title PostgreSQL — api
+
+hide circle
+skinparam linetype ortho
+
+entity "tracks" as tracks {
+  * id : UUID <<PK>>
+  --
+  * title : VARCHAR(255)
+  * artist : VARCHAR(255)
+  * duration : INTEGER
+  * file_id : UUID <<FK>>
+  * created_at : TIMESTAMPTZ
+}
+
+note right of tracks
+  file_id → files.id (связь с file-service)
+  объект уже лежит в MinIO
+end note
+@enduml
